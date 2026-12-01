@@ -81,7 +81,7 @@ Agentic và Flat dùng cùng câu hỏi và BM25. `steps` đếm lượt judge s
   > CONFLICT: PDF export uses PDFKit and can also use SVG-to-PDFKit [graph-nexus-integrations-third-party-libraries] vs PDF export has no dependencies and nothing extra to install, import, or load [graph-nexus-features-pdf-export].
 
 - **Đối chiếu và trả lời.** Mục *Dependencies* của trang PDF Export ghi trình ghi PDF đã tích hợp sẵn. Trang Platforms and Dependencies ghi PDF export dùng PDFKit. Câu trả lời Wiki ở q11 nêu rõ tài liệu mâu thuẫn và dẫn cả hai nguồn, đạt **1/1**.
-- **Chi phí index** (`out/index_costs.json`). 132 lượt được tính, gồm 110 lượt ghi chú ban đầu, một lượt thử lại và 22 lượt biên dịch. Tổng **196.808 token vào**, **68.003 token ra**, chi phí ước tính **0,9969 USD**, gồm cả lượt dùng cache.
+- **Chi phí index** (`out/index_costs.json`). Bản đo có **132 lượt**: 110 lượt trích lại ghi chú bằng model ID mới và 22 lượt biên dịch. Tổng **196.808 token vào**, **68.003 token ra**, chi phí ước tính **0,9969 USD**, gồm cả lượt dùng cache.
 
 ## 5. Knowledge graph
 
@@ -130,7 +130,7 @@ Benchmark có **150 lượt, 0 lỗi**. Chỉ 25 lượt Wiki được đo lại
 
 - **Single-hop (13 câu).** Agentic và Graph dẫn đầu (96%). Wiki tăng từ 62% lên 73%. Ở q08, bài Map Mode khôi phục thông tin Leaflet 1.3.4, giúp điểm và recall từ 0 lên 1.
 - **Multi-hop (4 câu).** Flat và Agentic đạt 100%. Wiki còn 75% vì từ chối q06 về self links dù tìm đủ trang chuẩn.
-- **Cross-component (3 câu).** Flat, Agentic và Hybrid đạt 100%. Wiki tăng từ 0% lên 17% nhờ q14 đạt 0,5. q09 có đủ trang chuẩn nhưng Wiki Map Mode thiếu hành vi đóng/mở combo. q10 vẫn chỉ tìm 1/2 trang chuẩn và từ chối.
+- **Cross-component (3 câu).** Flat, Agentic và Hybrid đạt 100%. Wiki tăng từ 0% lên 17% nhờ q14 đạt 0,5. q09 có đủ trang chuẩn nhưng Wiki Map Mode thiếu hành vi đóng/mở combo. q10 chỉ tìm 1/2 trang chuẩn và từ chối. Chi tiết Map Mode bỏ qua `view3d` có trong ghi chú 3D View cũ nhưng mất ở lần trích lại.
 - **Aggregation (2 câu).** Cả năm hệ thống có truy xuất đạt 75%. Ở q07, Flat được 0,5 vì bỏ sót việc betweenness xét hướng của link.
 - **Conflict (1 câu).** Wiki là hệ thống duy nhất đạt 1 điểm ở q11 vì trình bày cả hai phát biểu về PDFKit.
 - **Unanswerable (2 câu).** Năm hệ thống có truy xuất đạt 100%. q24 và q25 không có trang chuẩn nên recall là `None` và bị loại khỏi trung bình recall.
