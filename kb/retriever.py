@@ -61,10 +61,29 @@ class BM25:
 
         score(D, Q) = sum over q in Q of  idf(q) * tf(q,D) * (k1 + 1)
                                          / (tf(q,D) + k1 * (1 - b + b * |D| / avgdl))
-        Tokens missing from the vocabulary contribute 0.
+        Each distinct query token contributes once. Tokens missing from the
+        vocabulary contribute 0.
         """
-        # Part 2 — TODO: implement the BM25 formula above
-        raise NotImplementedError("TODO(Part 2): implement the BM25 formula above")
+        scores = [0.0] * len(self.tf)
+        if self.avgdl == 0:
+            return scores
+
+        for token in dict.fromkeys(query):
+            idf = self.idf.get(token)
+            if idf is None:
+                continue
+
+            for index, (frequencies, length) in enumerate(zip(self.tf, self.len)):
+                frequency = frequencies.get(token, 0)
+                if not frequency:
+                    continue
+
+                length_norm = 1 - self.b + self.b * length / self.avgdl
+                numerator = idf * frequency * (self.k1 + 1)
+                denominator = frequency + self.k1 * length_norm
+                scores[index] += numerator / denominator
+
+        return scores
 
     def top(self, query: list[str], k: int) -> list[tuple[int, float]]:
         s = self.scores(query)
@@ -77,8 +96,11 @@ def rrf(rankings: list[list[int]], k: int = 60) -> list[tuple[int, float]]:
 
     Returns [(id, fused_score)] sorted by score, highest first. Rank starts at 1.
     """
-    # Part 2 — TODO: sum 1/(k+rank) over the lists
-    raise NotImplementedError("TODO(Part 2): sum 1/(k+rank) over the lists")
+    scores: dict[int, float] = {}
+    for ranking in rankings:
+        for rank, chunk_id in enumerate(ranking, start=1):
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (k + rank)
+    return sorted(scores.items(), key=lambda item: item[1], reverse=True)
 
 
 # ------------------------------------------------------------------ embeddings (optional)
@@ -124,9 +146,9 @@ class Retriever:
 
 
 @lru_cache(maxsize=4)
-def get_retriever(strategy: str = "heading") -> Retriever:
+def get_retriever(strategy: str = "heading", *, use_embeddings: bool | None = None) -> Retriever:
     from .chunking import build_chunks
-    return Retriever(build_chunks(strategy))
+    return Retriever(build_chunks(strategy), use_embeddings=use_embeddings)
 
 
 if __name__ == "__main__":

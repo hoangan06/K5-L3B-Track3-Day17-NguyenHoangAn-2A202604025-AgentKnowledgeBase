@@ -64,6 +64,8 @@ limitations and requirements. Copy claims faithfully even if they look wrong."""
 COMPILE_SYSTEM = """You maintain a compiled wiki about the Graph Nexus JavaScript SDK.
 Write one markdown article for the given topic, using ONLY the facts provided. Every bullet ends with
 its source slug(s) in square brackets, e.g. [graph-nexus-features-pdf-export].
+Keep the key facts concise and prioritize completing every section over repeating source details.
+When checking for conflicts, compare claims about the same feature and conditions.
 Structure:
 # <Topic title>
 <2-3 sentence overview>
@@ -73,31 +75,63 @@ Structure:
 - <short procedural notes, if the facts support any>
 ## Conflicts and caveats
 - Compare facts from DIFFERENT pages. If two sources disagree (e.g. one says "no dependency", another
-  says a library is required), write "CONFLICT: <claim A> [slug-a] vs <claim B> [slug-b]".
+  says a library is required), write one bullet: "- CONFLICT: <claim A> [slug-a] vs <claim B> [slug-b]".
 - Write "None found." if nothing disagrees.
 ## Related topics
-- <topic ids>"""
+- <topic ids, or "None." if there are no related topics>"""
 
 NOTES_FILE = config.OUT / "page_notes.json"
 
 
 # ------------------------------------------------------------------- 1. enrich
+def _note_facts(notes: object) -> list[str]:
+    facts = notes.get("facts") if isinstance(notes, dict) else None
+    if not isinstance(facts, list):
+        return []
+    return [fact.strip() for fact in facts if isinstance(fact, str) and fact.strip()]
+
+
 def page_notes(page: dict) -> dict:
     """Summary, topics (filtered to TOPICS, default ['examples'] for example pages else
     ['getting-started']) and facts (list of str) for one page. Use the fast tier.
     Send the page as 'Title / slug / section / markdown (first ~6000 chars)' plus the topic list."""
-    # Part 4 — TODO: prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics
-    raise NotImplementedError("TODO(Part 4): prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics")
+    topic_list = "\n".join(f"- {topic}: {description}" for topic, description in TOPICS.items())
+    section = page["section"]
+    prompt = (
+        f"Allowed topics:\n{topic_list}\n\n"
+        f"Title: {page['title']}\nSlug: {page['slug']}\nSection: {section}\n\n"
+        f"Documentation:\n{page['markdown'][:6000]}"
+    )
+    for max_tokens in (1024, 2048):
+        response = llm.chat(prompt, system=NOTES_SYSTEM, tier="fast", max_tokens=max_tokens)
+        notes = llm.parse_json(response)
+        facts = _note_facts(notes)
+        if facts:
+            break
+    else:
+        raise ValueError(f"No usable facts for wiki source {page['slug']} after retry")
+
+    summary = notes.get("summary")
+    raw_topics = notes.get("topics")
+    topics = list(dict.fromkeys(
+        topic for topic in raw_topics if isinstance(topic, str) and topic in TOPICS
+    )) if isinstance(raw_topics, list) else []
+    default_topic = "examples" if section == "examples" else "getting-started"
+    return {
+        "summary": summary.strip() if isinstance(summary, str) and summary.strip() else page["title"],
+        "topics": topics[:3] or [default_topic],
+        "facts": facts[:10],
+    }
 
 
 def enrich(pages: list[dict]) -> dict[str, dict]:
-    cached = json.loads(NOTES_FILE.read_text()) if NOTES_FILE.exists() else {}
-    todo = [p for p in pages if p["slug"] not in cached]
+    cached = json.loads(NOTES_FILE.read_text(encoding="utf-8")) if NOTES_FILE.exists() else {}
+    todo = [p for p in pages if not _note_facts(cached.get(p["slug"]))]
     if todo:
         print(f"  enriching {len(todo)} pages with {config.WORKERS} workers ...")
         for page, notes in zip(todo, llm.pmap(page_notes, todo)):
             cached[page["slug"]] = notes
-        NOTES_FILE.write_text(json.dumps(cached, indent=1, ensure_ascii=False))
+        NOTES_FILE.write_text(json.dumps(cached, indent=1, ensure_ascii=False), encoding="utf-8")
     return {p["slug"]: cached[p["slug"]] for p in pages}
 
 
@@ -115,8 +149,24 @@ def find_near_duplicates(pages: list[dict], threshold: float = 0.5) -> dict[str,
     (so timeline-js-* wins over timeline-react-*). Compare only pages from different sections
     to keep it fast. Never map a canonical page to something else.
     """
-    # Part 4 — TODO: pairwise Jaccard on shingles across sections
-    raise NotImplementedError("TODO(Part 4): pairwise Jaccard on shingles across sections")
+    ordered = sorted(pages, key=lambda page: page["slug"])
+    fingerprints = {page["slug"]: shingles(page["markdown"]) for page in ordered}
+    duplicates = {}
+    for index, canonical in enumerate(ordered):
+        canonical_slug = canonical["slug"]
+        if canonical_slug in duplicates:
+            continue
+        canonical_shingles = fingerprints[canonical_slug]
+        for candidate in ordered[index + 1:]:
+            candidate_slug = candidate["slug"]
+            if candidate["section"] == canonical["section"] or candidate_slug in duplicates:
+                continue
+            candidate_shingles = fingerprints[candidate_slug]
+            shared = len(canonical_shingles & candidate_shingles)
+            union_size = len(canonical_shingles) + len(candidate_shingles) - shared
+            if union_size and shared / union_size >= threshold:
+                duplicates[candidate_slug] = canonical_slug
+    return duplicates
 
 
 # ------------------------------------------------------------------ 3. compile
@@ -127,8 +177,26 @@ def compile_topic(topic: str, member_facts: list[tuple[str, str]], related_facts
     member_facts / related_facts: [(slug, fact)]. Related facts come from pages NOT tagged with this
     topic; they are what lets the compiler notice cross-page conflicts. duplicates: [(dup, canonical)].
     """
-    # Part 4 — TODO: format the facts by source, call the strong model
-    raise NotImplementedError("TODO(Part 4): format the facts by source, call the strong model")
+    members = "\n".join(f"- [{slug}] {fact}" for slug, fact in member_facts)
+    related = "\n".join(f"- [{slug}] {fact}" for slug, fact in related_facts)
+    duplicate_map = "\n".join(f"- {duplicate} → {canonical}" for duplicate, canonical in duplicates)
+    prompt = (
+        f"Topic: {topic}\nDescription: {TOPICS[topic]}\n\n"
+        f"Facts from pages tagged with this topic:\n{members or '(none)'}\n\n"
+        f"Related facts from other pages:\n{related or '(none)'}\n\n"
+        f"Duplicate → canonical page (reference only):\n{duplicate_map or '(none)'}"
+    )
+    required_sections = ("Key facts", "Conflicts and caveats", "Related topics")
+    for max_tokens in (4096, 8192):
+        article = llm.chat(prompt, system=COMPILE_SYSTEM, tier="strong", max_tokens=max_tokens).strip()
+        sections = re.split(r"(?m)^##[ \t]+([^\n]+)\n", article)
+        contents = {heading.strip().casefold(): body.strip()
+                    for heading, body in zip(sections[1::2], sections[2::2])}
+        if all(contents.get(section.casefold()) for section in required_sections):
+            return article
+
+    missing = [section for section in required_sections if not contents.get(section.casefold())]
+    raise ValueError(f"Incomplete wiki article for {topic} after retry. Missing or empty sections: {', '.join(missing)}")
 
 
 def build(limit: int | None = None) -> dict:
@@ -162,8 +230,10 @@ def build(limit: int | None = None) -> dict:
     lint = []
     for (topic, *_), text in zip(jobs, articles):
         (config.WIKI_DIR / f"{topic}.md").write_text(text + "\n", encoding="utf-8")
-        lint += [f"- **{topic}**: {line.lstrip('- ').strip()}" for line in text.splitlines()
-                 if "CONFLICT" in line.upper() and line.lstrip().startswith("-")]
+        for line in text.splitlines():
+            entry = line.strip().removeprefix("- ").lstrip()
+            if entry.upper().startswith("CONFLICT:"):
+                lint.append(f"- **{topic}**: {entry}")
     index = ["# Graph Nexus wiki — index", "", "## Topics", ""]
     index += [f"- [{t}]({t}.md) — {TOPICS[t]} ({len(by_topic[t])} pages)" for t in sorted(by_topic)]
     index += ["", "## Pages", ""]

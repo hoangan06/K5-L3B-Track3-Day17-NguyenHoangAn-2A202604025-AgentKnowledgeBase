@@ -75,17 +75,58 @@ def tool_follow_links(slug: str) -> list[dict]:
 TOOLS = {"search": tool_search, "open_page": tool_open_page, "follow_links": tool_follow_links}
 
 
-def _context(evidence: dict[str, dict]) -> str:
-    text = format_chunks(list(evidence.values()))
-    return text[-MAX_EVIDENCE_CHARS:] if len(text) > MAX_EVIDENCE_CHARS else text
+def _context(evidence: dict[str, dict]) -> tuple[str, list[str]]:
+    """Keep recent evidence within the character budget and return its source pages."""
+    blocks = []
+    slugs = []
+    remaining = MAX_EVIDENCE_CHARS
+    for item in reversed(evidence.values()):
+        block = format_chunks([item])
+        if blocks and len(block) > remaining:
+            break
+        blocks.append(block[:remaining])
+        slugs.append(item["slug"])
+        remaining -= len(block) + 2  # separator before the next block
+        if remaining <= 0:
+            break
+    return "\n\n".join(reversed(blocks)), list(dict.fromkeys(reversed(slugs)))
 
 
 # --------------------------------------------------------------------------- agent
 def judge(question: str, evidence: dict[str, dict], history: list[dict]) -> dict:
     """Ask the fast model for a sufficiency verdict + next action. Always returns a dict with
     keys sufficient (bool), missing (str), action (str), arg (str)."""
-    # Part 3 — TODO: build the prompt (question, evidence, previous actions), call llm.chat with
-    raise NotImplementedError("TODO(Part 3): build the prompt (question, evidence, previous actions), call llm.chat with")
+    previous_actions = [
+        {"action": step.get("action"), "arg": step.get("arg")}
+        for step in history
+    ]
+    context, _ = _context(evidence)
+    prompt = (
+        f"Question:\n{question}\n\n"
+        f"Previous actions:\n{json.dumps(previous_actions, ensure_ascii=False)}\n\n"
+        f"Evidence:\n{context or '(none)'}"
+    )
+    response = llm.chat(prompt, system=JUDGE_SYSTEM, tier="fast")
+    verdict = llm.parse_json(response, default={})
+    if not isinstance(verdict, dict):
+        verdict = {}
+
+    if verdict.get("sufficient") is True:
+        return {"sufficient": True, "missing": "", "action": "answer", "arg": ""}
+
+    missing = verdict.get("missing")
+    action = verdict.get("action")
+    arg = verdict.get("arg")
+    arg = arg.strip() if isinstance(arg, str) else ""
+    if not isinstance(action, str) or action not in TOOLS or not arg:
+        action, arg = "answer", ""
+
+    return {
+        "sufficient": False,
+        "missing": missing.strip() if isinstance(missing, str) else "",
+        "action": action,
+        "arg": arg,
+    }
 
 
 def answer(question: str, max_steps: int = 4) -> dict:
@@ -98,8 +139,37 @@ def answer(question: str, max_steps: int = 4) -> dict:
     3. generate(question, context). Record whether the last verdict was sufficient: that is the
        signal for *selective generation* (you may abstain when it is False).
     """
-    # Part 3 — TODO: implement the loop described above
-    raise NotImplementedError("TODO(Part 3): implement the loop described above")
+    evidence = {item["id"]: item for item in tool_search(question)}
+    initial_action = {"action": "search", "arg": question}
+    trace = []
+    sufficient = False
+
+    for _ in range(max_steps):
+        verdict = judge(question, evidence, [initial_action, *trace])
+        action, arg = verdict["action"], verdict["arg"]
+        sufficient = verdict["sufficient"]
+        step = {**verdict, "added": []}
+        trace.append(step)
+        if action == "answer" or not arg:
+            break
+
+        for item in TOOLS[action](arg):
+            item_id = item["id"]
+            if item_id not in evidence:
+                evidence[item_id] = item
+                step["added"].append(item_id)
+        if not step["added"]:
+            break
+
+    context, pages = _context(evidence)
+    return {
+        "answer": generate(question, context),
+        "pages": pages,
+        "steps": len(trace),
+        "sufficient": sufficient,
+        "trace": trace,
+        "context_tokens": llm.approx_tokens(context) if context else 0,
+    }
 
 
 if __name__ == "__main__":
